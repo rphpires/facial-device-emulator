@@ -19,6 +19,8 @@
     el('field-prefix').hidden = !range;
     el('field-port').hidden = range;
     el('field-port-range').hidden = !range;
+    el('field-interval').hidden = range;
+    el('field-interval-range').hidden = !range;
     // Editing requires a stopped emulator, so "start after creating" does
     // not apply.
     el('field-autostart').hidden = mode === 'edit';
@@ -46,6 +48,8 @@
     el('emulator-port-start').value = 4000;
     el('emulator-port-end').value = 4009;
     el('emulator-interval').value = 10;
+    el('emulator-interval-min').value = 10;
+    el('emulator-interval-max').value = 10;
     el('emulator-enabled').checked = true;
     el('emulator-autostart').checked = false;
   }
@@ -107,6 +111,11 @@
         method: 'POST',
         body: {
           ...commonBody(),
+          // The batch draws each emulator's interval from this range; the
+          // single interval field is hidden in this mode.
+          event_interval: undefined,
+          event_interval_min: Number(el('emulator-interval-min').value),
+          event_interval_max: Number(el('emulator-interval-max').value),
           name_prefix: el('emulator-prefix').value.trim(),
           port_start: Number(el('emulator-port-start').value),
           port_end: Number(el('emulator-port-end').value),

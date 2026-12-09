@@ -91,7 +91,8 @@ All devices are created in one transaction: if any port conflicts, none is creat
 | `model` | yes | | `Hikvision` or `Dahua` |
 | `port_start`, `port_end` | yes | | At most 1000 ports (`MaxRangeSize`) |
 | `ip_address` | no | `127.0.0.1` | |
-| `event_interval` | no | `10` | |
+| `event_interval_min`, `event_interval_max` | no | `event_interval` | Each device gets a random interval in `[min, max]`, both inclusive. An omitted bound takes the other one; max lower than min is rejected |
+| `event_interval` | no | `10` | Older single-value form: used for both bounds when neither is given |
 | `enabled` | no | `true` | |
 | `auto_start` | no | `false` | Starts the new devices, 32 at a time |
 

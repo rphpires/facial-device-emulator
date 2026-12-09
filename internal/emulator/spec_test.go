@@ -179,3 +179,73 @@ func TestConflictErrorMentionsReservedPort(t *testing.T) {
 		t.Error("empty message")
 	}
 }
+
+func TestRangeSpecIntervalRangeDrawsWithinBounds(t *testing.T) {
+	r := RangeSpec{
+		NamePrefix: "lab", Model: ModelHikvision, PortStart: 4000, PortEnd: 4999,
+		EventIntervalMin: 5, EventIntervalMax: 9,
+	}
+	if err := r.Normalize(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	seen := map[int]bool{}
+	for _, s := range r.Expand() {
+		if s.EventInterval < 5 || s.EventInterval > 9 {
+			t.Fatalf("%s: interval %d outside [5, 9]", s.Name, s.EventInterval)
+		}
+		seen[s.EventInterval] = true
+	}
+	// 1000 draws over 5 values: every value shows up unless the draw is
+	// not random at all.
+	if len(seen) != 5 {
+		t.Errorf("want all 5 values of [5, 9] drawn, got %v", seen)
+	}
+}
+
+func TestRangeSpecIntervalDefaults(t *testing.T) {
+	cases := []struct {
+		name             string
+		spec             RangeSpec
+		wantMin, wantMax int
+	}{
+		{"nothing given", RangeSpec{}, DefaultInterval, DefaultInterval},
+		{"legacy single interval", RangeSpec{EventInterval: 30}, 30, 30},
+		{"only min", RangeSpec{EventIntervalMin: 7}, 7, 7},
+		{"only max", RangeSpec{EventIntervalMax: 12}, 12, 12},
+		{"min and max win over legacy", RangeSpec{EventInterval: 30, EventIntervalMin: 2, EventIntervalMax: 4}, 2, 4},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := c.spec
+			s.NamePrefix, s.Model, s.PortStart, s.PortEnd = "x", ModelDahua, 4000, 4001
+			if err := s.Normalize(); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if s.EventIntervalMin != c.wantMin || s.EventIntervalMax != c.wantMax {
+				t.Errorf("got [%d, %d], want [%d, %d]",
+					s.EventIntervalMin, s.EventIntervalMax, c.wantMin, c.wantMax)
+			}
+		})
+	}
+}
+
+func TestRangeSpecIntervalRangeRejects(t *testing.T) {
+	cases := []struct {
+		name     string
+		min, max int
+	}{
+		{"max below min", 10, 5},
+		{"negative min", -1, 5},
+		{"negative max", 1, -5},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := RangeSpec{NamePrefix: "x", Model: ModelDahua, PortStart: 4000, PortEnd: 4001,
+				EventIntervalMin: c.min, EventIntervalMax: c.max}
+			if err := s.Normalize(); !errors.Is(err, ErrInvalidSpec) {
+				t.Errorf("want ErrInvalidSpec, got %v", err)
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package emulator
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"sort"
 	"strings"
 )
@@ -55,17 +56,23 @@ type DeviceSpec struct {
 	AutoStart     bool   `json:"auto_start"`
 }
 
-// RangeSpec is the body of POST /api/emulators/range. Only the port varies
-// between items: the bind is 0.0.0.0, so a range is N ports on one host.
+// RangeSpec is the body of POST /api/emulators/range. The port varies
+// between items (the bind is 0.0.0.0, so a range is N ports on one host),
+// and so does the event interval: each emulator draws its own from
+// [EventIntervalMin, EventIntervalMax], so a fleet does not fire in lockstep.
+// EventInterval is the older single-value form, kept so existing clients
+// still work; Normalize turns it into a range of one value.
 type RangeSpec struct {
-	NamePrefix    string `json:"name_prefix"`
-	Model         string `json:"model"`
-	IPAddress     string `json:"ip_address"`
-	PortStart     int    `json:"port_start"`
-	PortEnd       int    `json:"port_end"`
-	EventInterval int    `json:"event_interval"`
-	Enabled       *bool  `json:"enabled"`
-	AutoStart     bool   `json:"auto_start"`
+	NamePrefix       string `json:"name_prefix"`
+	Model            string `json:"model"`
+	IPAddress        string `json:"ip_address"`
+	PortStart        int    `json:"port_start"`
+	PortEnd          int    `json:"port_end"`
+	EventInterval    int    `json:"event_interval"`
+	EventIntervalMin int    `json:"event_interval_min"`
+	EventIntervalMax int    `json:"event_interval_max"`
+	Enabled          *bool  `json:"enabled"`
+	AutoStart        bool   `json:"auto_start"`
 }
 
 // ConflictError lists the ports that blocked creation. Ports are taken by
@@ -153,15 +160,30 @@ func (s *RangeSpec) Normalize() error {
 		return fmt.Errorf("%w: batch of %d ports exceeds the maximum of %d",
 			ErrInvalidSpec, size, MaxRangeSize)
 	}
-	if s.EventInterval < 0 {
+	if s.EventInterval < 0 || s.EventIntervalMin < 0 || s.EventIntervalMax < 0 {
 		return fmt.Errorf("%w: event interval cannot be negative", ErrInvalidSpec)
+	}
+
+	// Zero means omitted. A bound left out takes the other one; with both
+	// left out, the legacy single interval (or the default) fills both.
+	if s.EventIntervalMin == 0 && s.EventIntervalMax == 0 {
+		if s.EventInterval == 0 {
+			s.EventInterval = DefaultInterval
+		}
+		s.EventIntervalMin, s.EventIntervalMax = s.EventInterval, s.EventInterval
+	}
+	if s.EventIntervalMin == 0 {
+		s.EventIntervalMin = s.EventIntervalMax
+	}
+	if s.EventIntervalMax == 0 {
+		s.EventIntervalMax = s.EventIntervalMin
+	}
+	if s.EventIntervalMax < s.EventIntervalMin {
+		return fmt.Errorf("%w: maximum event interval cannot be lower than the minimum", ErrInvalidSpec)
 	}
 
 	if s.IPAddress == "" {
 		s.IPAddress = DefaultIP
-	}
-	if s.EventInterval == 0 {
-		s.EventInterval = DefaultInterval
 	}
 	if s.Enabled == nil {
 		enabled := true
@@ -170,9 +192,16 @@ func (s *RangeSpec) Normalize() error {
 	return nil
 }
 
+// drawInterval picks an interval in [EventIntervalMin, EventIntervalMax],
+// both inclusive. Call only after Normalize.
+func (s RangeSpec) drawInterval() int {
+	return s.EventIntervalMin + rand.IntN(s.EventIntervalMax-s.EventIntervalMin+1)
+}
+
 // Expand turns the batch into one DeviceSpec per port. The name carries the
 // port, not an index: the port is what the operator looks for when something
-// fails. Call only after Normalize.
+// fails. Each spec gets its own interval drawn from the batch range. Call
+// only after Normalize.
 func (s RangeSpec) Expand() []DeviceSpec {
 	specs := make([]DeviceSpec, 0, s.PortEnd-s.PortStart+1)
 	for port := s.PortStart; port <= s.PortEnd; port++ {
@@ -181,7 +210,7 @@ func (s RangeSpec) Expand() []DeviceSpec {
 			Model:         s.Model,
 			IPAddress:     s.IPAddress,
 			Port:          port,
-			EventInterval: s.EventInterval,
+			EventInterval: s.drawInterval(),
 			Enabled:       s.Enabled,
 			AutoStart:     s.AutoStart,
 		})
